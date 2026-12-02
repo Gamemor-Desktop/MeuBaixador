@@ -18,6 +18,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import urllib.request
 import zipfile
 from dataclasses import dataclass
@@ -27,7 +28,37 @@ if getattr(sys, "frozen", False):  # rodando como .exe do PyInstaller
     PASTA = Path(sys.executable).resolve().parent
 else:
     PASTA = Path(__file__).resolve().parent
-PASTA_MOTOR = PASTA / "motor"
+
+
+def _pode_escrever(pasta: Path) -> bool:
+    try:
+        teste = pasta / f".teste-escrita-{os.getpid()}"
+        teste.write_bytes(b"")
+        teste.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def _pasta_alternativa() -> Path:
+    base = os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share"
+    return Path(base) / "MeuBaixadorYT"
+
+
+def escolher_pasta_dados(app: Path, alternativa: Path) -> Path:
+    """Onde ficam motor/, config.json e o log: ao lado do app (modo portátil) se der para
+    escrever lá; senão (ex.: C:\\Program Files) em %LOCALAPPDATA%\\MeuBaixadorYT."""
+    if _pode_escrever(app):
+        return app
+    alternativa.mkdir(parents=True, exist_ok=True)
+    return alternativa
+
+
+PASTA_DADOS = escolher_pasta_dados(PASTA, _pasta_alternativa())
+PASTA_MOTOR = PASTA_DADOS / "motor"
+
+# Impede que o yt-dlp seja atualizado (o arquivo trocado) enquanto um download o usa.
+TRAVA = threading.Lock()
 
 WINDOWS = sys.platform == "win32"
 EXE = ".exe" if WINDOWS else ""
@@ -107,16 +138,37 @@ def preparar(progresso=None, cancelar=None) -> None:
     if not pode_preparar():
         raise RuntimeError("O download automático do motor só existe no Windows.")
     PASTA_MOTOR.mkdir(parents=True, exist_ok=True)
-    for nome in faltando():
-        url, membros, estimado = DOWNLOADS[nome]
-        with tempfile.TemporaryDirectory(dir=PASTA_MOTOR) as tmp:
-            destino = Path(tmp) / Path(url).name
-            _baixar_arquivo(url, destino, lambda f, t, n=nome: progresso and progresso(n, f, t),
-                            cancelar, estimado)
-            if membros is None:
-                shutil.move(str(destino), _binario(nome))
-            else:
-                _extrair(destino, membros, PASTA_MOTOR)
+    limpar_temporarios()
+    with TRAVA:
+        for nome in faltando():
+            url, membros, estimado = DOWNLOADS[nome]
+            tmp = Path(tempfile.mkdtemp(prefix=PREFIXO_TMP, dir=PASTA_MOTOR))
+            try:
+                destino = tmp / Path(url).name
+                _baixar_arquivo(url, destino,
+                                lambda f, t, n=nome: progresso and progresso(n, f, t),
+                                cancelar, estimado)
+                if membros is None:
+                    _mover(destino, _binario(nome))
+                else:
+                    _extrair(destino, membros, PASTA_MOTOR, principal=f"{nome}{EXE}")
+            finally:
+                shutil.rmtree(tmp, ignore_errors=True)
+
+
+PREFIXO_TMP = ".baixando-"
+
+
+def limpar_temporarios() -> None:
+    """Apaga sobras de um preparo que foi interrompido (app fechado, queda de energia)."""
+    if PASTA_MOTOR.is_dir():
+        for p in PASTA_MOTOR.iterdir():
+            if p.name.startswith(PREFIXO_TMP):
+                shutil.rmtree(p, ignore_errors=True)
+
+
+def _mover(origem, destino) -> None:
+    os.replace(origem, destino)
 
 
 def _baixar_arquivo(url, destino: Path, progresso, cancelar, estimado):
@@ -135,8 +187,18 @@ def _baixar_arquivo(url, destino: Path, progresso, cancelar, estimado):
             progresso(feito, max(total, feito))
 
 
-def _extrair(zip_path: Path, membros, pasta: Path):
-    """membros: lista de nomes de arquivo, ou "bin" = tudo da pasta bin/ (exe + DLLs)."""
+def _copiar_membro(z: zipfile.ZipFile, info: zipfile.ZipInfo, alvo: Path) -> None:
+    with z.open(info) as origem, open(alvo, "wb") as saida:
+        shutil.copyfileobj(origem, saida)
+
+
+def _extrair(zip_path: Path, membros, pasta: Path, principal: str | None = None):
+    """Extrai para uma pasta temporária e só depois move para `pasta`.
+
+    membros: lista de nomes, ou "bin" = tudo da pasta bin/ (exe + DLLs, sem o ffplay).
+    O arquivo `principal` (o que localizar() procura) é movido por último: se o processo
+    cair no meio, ele não existe e o app sabe que precisa preparar de novo.
+    """
     with zipfile.ZipFile(zip_path) as z:
         arquivos = [i for i in z.infolist() if not i.is_dir()]
         if membros == "bin":
@@ -146,12 +208,19 @@ def _extrair(zip_path: Path, membros, pasta: Path):
             if not any(m.lower() == "ffmpeg.exe" for m in membros):
                 raise RuntimeError("ffmpeg.exe não veio no pacote baixado.")
         por_nome = {Path(i.filename).name.lower(): i for i in arquivos}
-        for m in membros:
-            info = por_nome.get(m.lower())
-            if info is None:
-                raise RuntimeError(f"{m} não veio no pacote baixado.")
-            with z.open(info) as origem, open(pasta / m, "wb") as alvo:
-                shutil.copyfileobj(origem, alvo)
+        faltam = [m for m in membros if m.lower() not in por_nome]
+        if faltam:
+            raise RuntimeError(f"{faltam[0]} não veio no pacote baixado.")
+        tmp = Path(tempfile.mkdtemp(prefix=PREFIXO_TMP, dir=pasta))
+        try:
+            for m in membros:
+                _copiar_membro(z, por_nome[m.lower()], tmp / m)
+            ordem = sorted(membros, key=lambda m: (principal is not None
+                                                   and m.lower() == principal.lower()))
+            for m in ordem:
+                _mover(tmp / m, pasta / m)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 # ----- processos -----------------------------------------------------------
@@ -192,8 +261,21 @@ def versao(motor: Motor) -> str:
         return "?"
 
 
-def atualizar(motor: Motor) -> tuple[bool, str]:
-    """Atualiza o yt-dlp (e o Deno). Devolve (ok, mensagem)."""
+def atualizar(motor: Motor, esperar: bool = True) -> tuple[bool, str]:
+    """Atualiza o yt-dlp (e o Deno). Devolve (ok, mensagem).
+
+    esperar=False (atualização automática): se um download estiver usando o motor,
+    desiste na hora em vez de trocar o arquivo no meio do uso.
+    """
+    if not TRAVA.acquire(blocking=esperar):
+        return False, "motor em uso; fica para a próxima"
+    try:
+        return _atualizar(motor)
+    finally:
+        TRAVA.release()
+
+
+def _atualizar(motor: Motor) -> tuple[bool, str]:
     try:
         if motor.modo == "binario":
             r = _rodar([*motor.comando, "-U"], timeout=300)

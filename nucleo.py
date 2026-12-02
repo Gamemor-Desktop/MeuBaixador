@@ -11,7 +11,8 @@ import argparse
 import json
 import re
 import sys
-from dataclasses import dataclass, field
+import urllib.parse
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import motor
@@ -47,6 +48,17 @@ def separar_links(texto: str) -> list[str]:
     return links
 
 
+def eh_playlist_pura(url: str) -> bool:
+    """Link de playlist sem vídeo escolhido (ex.: youtube.com/playlist?list=...)."""
+    partes = urllib.parse.urlsplit(url)
+    q = urllib.parse.parse_qs(partes.query)
+    if "list" not in q:
+        return False
+    if partes.netloc.lower().endswith("youtu.be"):
+        return False                     # youtu.be/<vídeo>?list=...
+    return "v" not in q and not partes.path.startswith(("/shorts/", "/live/", "/embed/"))
+
+
 # ----- opções --------------------------------------------------------------
 
 @dataclass
@@ -74,6 +86,26 @@ class Opcoes:
         return txt + (" • Playlist" if self.playlist else "")
 
 
+def ajustar_opcoes(url: str, op: "Opcoes") -> tuple["Opcoes", str | None]:
+    """Corrige as opções para um link específico. Devolve (opções, aviso ou None).
+
+    O --no-playlist do yt-dlp só vale para links com vídeo E lista; num link de playlist
+    pura ele baixaria tudo solto na pasta. Então, nesse caso, liga o modo playlist.
+    """
+    if not op.playlist and eh_playlist_pura(url):
+        return replace(op, playlist=True), "Link de playlist: vou baixar a playlist inteira."
+    return op, None
+
+
+def pasta_valida(texto) -> Path:
+    """Pasta de destino escolhida pelo usuário; vazia ou relativa vira a pasta padrão."""
+    texto = (texto or "").strip() if isinstance(texto, str) else ""
+    p = Path(texto) if texto else None
+    if p is None or not p.is_absolute():
+        return PASTA_PADRAO
+    return p
+
+
 def montar_argumentos(url: str, op: Opcoes, m: motor.Motor) -> list[str]:
     if op.playlist:
         modelo = "%(playlist_title|Playlist)s/%(playlist_index|0)03d - %(title)s [%(id)s].%(ext)s"
@@ -90,8 +122,10 @@ def montar_argumentos(url: str, op: Opcoes, m: motor.Motor) -> list[str]:
          "--windows-filenames", "--retries", "10", "--fragment-retries", "10",
          "--concurrent-fragments", "4",
          "--yes-playlist" if op.playlist else "--no-playlist"]
-    if op.playlist:
-        a.append("--ignore-errors")  # um vídeo indisponível não derruba a playlist
+    if op.playlist or op.legendas:
+        # Playlist: um vídeo indisponível não derruba o resto.
+        # Legendas: sem isso, uma falha só na legenda (ex.: erro 429) cancelava o vídeo.
+        a.append("--ignore-errors")
     if m.ffmpeg:
         a += ["--ffmpeg-location", m.ffmpeg]
     if m.deno:
@@ -130,6 +164,8 @@ def interpretar_linha(linha: str):
 
 
 _ERROS_CONHECIDOS = [
+    # Do mais específico para o mais genérico: a primeira chave encontrada vence.
+    ("video subtitles", "Não consegui baixar a legenda."),
     ("Private video", "Vídeo privado."),
     ("Sign in to confirm your age", "Vídeo com restrição de idade (o YouTube exige login)."),
     ("Sign in to confirm you", "O YouTube pediu verificação anti-robô. Espere um pouco e "
@@ -137,13 +173,21 @@ _ERROS_CONHECIDOS = [
     ("members-only", "Vídeo exclusivo para membros do canal."),
     ("This live event will begin", "A live ainda não começou."),
     ("Video unavailable", "Vídeo indisponível (removido ou bloqueado na sua região)."),
+    ("Requested format is not available", "Formato indisponível para esse vídeo. "
+                                          "Tente outra qualidade."),
     ("Unsupported URL", "Esse link não é de um vídeo suportado."),
     ("is not a valid URL", "Esse link não é válido."),
+    ("HTTP Error 429", "Muitos pedidos seguidos ao YouTube (erro 429). Espere alguns minutos."),
     ("HTTP Error 404", "Link não encontrado (erro 404)."),
     ("HTTP Error 403", "Acesso negado pelo site (erro 403). Tente atualizar o motor."),
     ("No space left", "Disco cheio."),
+    ("Errno 28", "Disco cheio."),
+    ("Permission denied", "Sem permissão para gravar na pasta escolhida."),
+    ("Errno 13", "Sem permissão para gravar na pasta escolhida."),
     ("getaddrinfo failed", "Sem conexão com a internet."),
-    ("Unable to download", "Não consegui acessar o link. Verifique a internet."),
+    ("Name or service not known", "Sem conexão com a internet."),
+    ("timed out", "A conexão demorou demais. Verifique a internet."),
+    ("Unable to download webpage", "Não consegui acessar o link. Verifique a internet."),
 ]
 
 
@@ -176,6 +220,102 @@ def fmt_tempo(seg) -> str:
     return f"{h}:{r // 60:02d}:{r % 60:02d}" if h else f"{r // 60}:{r % 60:02d}"
 
 
+# ----- configuração ----------------------------------------------------------
+
+def _valor_ok(chave, valor, padrao) -> bool:
+    if isinstance(padrao, bool):
+        return isinstance(valor, bool)
+    if isinstance(padrao, (int, float)):
+        return isinstance(valor, (int, float)) and not isinstance(valor, bool)
+    if not isinstance(valor, type(padrao)):
+        return False
+    permitidos = {"modo": ("Vídeo", "Áudio"), "qualidade": QUALIDADES, "kbps": KBPS}
+    return valor in permitidos.get(chave, (valor,))
+
+
+def carregar_config(caminho: Path, padrao: dict) -> dict:
+    """Lê o config.json; qualquer valor ausente, do tipo errado ou fora da lista volta
+    para o padrão. Chaves desconhecidas são descartadas."""
+    cfg = dict(padrao)
+    try:
+        lido = json.loads(Path(caminho).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return cfg
+    if isinstance(lido, dict):
+        for chave, p in padrao.items():
+            if chave in lido and _valor_ok(chave, lido[chave], p):
+                cfg[chave] = lido[chave]
+        for chave in ("versao_nova",):            # opcionais, sem padrão
+            if isinstance(lido.get(chave), str):
+                cfg[chave] = lido[chave]
+    return cfg
+
+
+class TravaInstancia:
+    """Garante uma janela do app por vez (duas gravariam o mesmo config e o mesmo motor)."""
+
+    def __init__(self, caminho: Path):
+        self.caminho = Path(caminho)
+        self._arq = None
+
+    def adquirir(self) -> bool:
+        self.caminho.parent.mkdir(parents=True, exist_ok=True)
+        arq = open(self.caminho, "a+b")
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+                arq.seek(0)
+                msvcrt.locking(arq.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(arq.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            arq.close()
+            return False
+        self._arq = arq
+        return True
+
+    def liberar(self) -> None:
+        if self._arq is None:
+            return
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+                self._arq.seek(0)
+                msvcrt.locking(self._arq.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self._arq.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        self._arq.close()
+        self._arq = None
+
+
+_PARCIAL = re.compile(r"(\.part|\.ytdl|\.f[\w-]+\.\w+|\.f[\w-]+\.\w+\.part)$", re.I)
+
+
+def limpar_parciais(pasta: Path, ids) -> list[Path]:
+    """Apaga sobras de downloads interrompidos (.part, .ytdl, partes .f137.mp4) dos vídeos
+    `ids`, na pasta e nas subpastas de playlist. Nunca toca em arquivos completos."""
+    ids = {i for i in ids if i}
+    pasta = Path(pasta)
+    if not ids or not pasta.is_dir():
+        return []
+    apagados = []
+    candidatos = [p for p in pasta.iterdir() if p.is_file()]
+    for sub in (p for p in pasta.iterdir() if p.is_dir()):
+        candidatos += [p for p in sub.iterdir() if p.is_file()]
+    for arq in candidatos:
+        if any(f"[{i}]" in arq.name for i in ids) and _PARCIAL.search(arq.name):
+            try:
+                arq.unlink()
+                apagados.append(arq)
+            except OSError:
+                pass
+    return apagados
+
+
 # ----- execução ------------------------------------------------------------
 
 @dataclass
@@ -184,6 +324,7 @@ class Resultado:
     cancelado: bool = False
     arquivos: list[str] = field(default_factory=list)
     erros: list[str] = field(default_factory=list)
+    ids: set[str] = field(default_factory=set)
 
 
 class Execucao:
@@ -199,22 +340,45 @@ class Execucao:
 
     def rodar(self) -> Resultado:
         res = Resultado()
-        self.pasta.mkdir(parents=True, exist_ok=True)
-        self.proc = motor.abrir_processo(self.args)
-        for linha in self.proc.stdout:
-            tipo, dados = interpretar_linha(linha)
-            if tipo == "arquivo":
-                res.arquivos.append(dados)
-            elif tipo == "erro":
-                res.erros.append(dados)
-                self.ao_log("ERRO " + dados)
-            elif tipo == "aviso":
-                self.ao_log("AVISO " + dados)
-            if tipo not in ("texto", "aviso"):
-                self.ao_evento(tipo, dados)
-        res.codigo = self.proc.wait()
-        res.cancelado = self._cancelado
-        return res
+        if not self._esperar_motor():
+            res.cancelado = True
+            return res
+        try:
+            if self._cancelado:
+                res.cancelado = True
+                return res
+            self.pasta.mkdir(parents=True, exist_ok=True)
+            self.proc = motor.abrir_processo(self.args)
+            if self._cancelado:                 # cancelou enquanto o processo abria
+                motor.encerrar(self.proc)
+            for linha in self.proc.stdout:
+                tipo, dados = interpretar_linha(linha)
+                if tipo == "info" and isinstance(dados, dict) and dados.get("id"):
+                    res.ids.add(dados["id"])
+                if tipo == "arquivo":
+                    res.arquivos.append(dados)
+                elif tipo == "erro":
+                    res.erros.append(dados)
+                    self.ao_log("ERRO " + dados)
+                elif tipo == "aviso":
+                    self.ao_log("AVISO " + dados)
+                if tipo not in ("texto", "aviso"):
+                    self.ao_evento(tipo, dados)
+            res.codigo = self.proc.wait()
+            res.cancelado = self._cancelado
+            return res
+        finally:
+            motor.TRAVA.release()
+
+    def _esperar_motor(self) -> bool:
+        """Espera uma atualização do motor terminar. False = cancelado enquanto esperava."""
+        if motor.TRAVA.acquire(blocking=False):
+            return True
+        self.ao_evento("aguardando", {})
+        while not motor.TRAVA.acquire(timeout=0.25):
+            if self._cancelado:
+                return False
+        return True
 
     def cancelar(self):
         self._cancelado = True

@@ -6,7 +6,7 @@ import threading
 import customtkinter as ctk
 
 import motor
-from tema import (ACENTO, ACENTO_ESCURO, BORDA, ERRO, FUNDO, PAINEL, SUCESSO,
+from tema import (ACENTO, ACENTO_ESCURO, BORDA, ERRO, aplicar_icone, FUNDO, PAINEL, SUCESSO,
                   TEXTO_SUAVE, fonte)
 
 PASSOS = [
@@ -28,6 +28,7 @@ class BoasVindas:
 
         j = self.janela = ctk.CTkToplevel(raiz, fg_color=FUNDO)
         j.title("Bem-vindo ao MeuBaixadorYT")
+        aplicar_icone(j)
         j.geometry("520x600" if preparar else "520x500")
         j.resizable(False, False)
         j.transient(raiz)

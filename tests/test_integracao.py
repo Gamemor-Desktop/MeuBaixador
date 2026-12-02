@@ -26,8 +26,17 @@ def servidor(tmp_path_factory):
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(pasta))
     httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    yield f"http://127.0.0.1:{httpd.server_address[1]}"
+    url = f"http://127.0.0.1:{httpd.server_address[1]}"
+    _PASTAS[url] = pasta
+    yield url
     httpd.shutdown()
+
+
+_PASTAS = {}
+
+
+def servidor_pasta(url):
+    return _PASTAS[url]
 
 
 def _rodar(url, op):
@@ -54,3 +63,21 @@ def test_link_inexistente_vira_erro_amigavel(servidor, tmp_path):
     r, _ = _rodar(f"{servidor}/nao-existe.mp4", nucleo.Opcoes(tmp_path))
     assert r.codigo != 0 and not r.arquivos
     assert nucleo.erro_amigavel(r.erros[-1]) == "Link não encontrado (erro 404)."
+
+
+def test_cancelar_no_meio_e_limpar_parciais(servidor, tmp_path, monkeypatch):
+    # vídeo maior + velocidade limitada, para dar tempo de cancelar no meio
+    pasta_site = Path(servidor_pasta(servidor))
+    subprocess.run([m.ffmpeg, "-loglevel", "error", "-y", "-f", "lavfi",
+                    "-i", "testsrc=size=640x360:rate=25", "-t", "6", "-c:v", "libx264",
+                    "-b:v", "1M", str(pasta_site / "grande.mp4")], check=True)
+    original = nucleo.montar_argumentos
+    monkeypatch.setattr(nucleo, "montar_argumentos",
+                        lambda u, o, mm: original(u, o, mm)[:-2] + ["--limit-rate", "60K", "--", u])
+    exe = nucleo.Execucao(f"{servidor}/grande.mp4", nucleo.Opcoes(tmp_path), m)
+    threading.Timer(2.5, exe.cancelar).start()
+    r = exe.rodar()
+    assert r.cancelado and not r.arquivos
+    assert any(p.name.endswith(".part") for p in tmp_path.iterdir())
+    assert nucleo.limpar_parciais(tmp_path, r.ids)
+    assert list(tmp_path.iterdir()) == []

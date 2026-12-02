@@ -34,7 +34,8 @@ Baixa vídeos (MP4) e músicas (MP3) do YouTube para assistir e ouvir sem intern
 - **Clique** num item para ver onde foi salvo ou o motivo do erro, na barra de baixo.
 - **Dois cliques** abrem a pasta com o arquivo selecionado.
 - **Botão direito:** abrir local, copiar link, tentar de novo e remover. A tecla `Delete` também remove.
-- **Cancelar** para o download atual. **Baixar fila** continua de onde parou, porque o pedaço já baixado é aproveitado.
+- **Cancelar** para o download atual. **Baixar fila** continua de onde parou, porque o pedaço já baixado é aproveitado. Se você **remover** um item que não terminou, os arquivos incompletos (`.part`) dele são apagados.
+- Um link de **playlist pura** (`youtube.com/playlist?list=…`) sempre baixa a playlist inteira, mesmo com a chave desligada.
 
 ### Opções
 
@@ -78,7 +79,7 @@ O app roda todo no seu computador. Ele não tem conta, não coleta dados e não 
 - Os sites dos vídeos que **você** pede para baixar.
 - O **GitHub**, para baixar e atualizar o motor e para ver se existe versão nova do app (uma vez por dia).
 
-As configurações ficam em `config.json` e os erros em `meubaixadoryt.log`, os dois ao lado do programa.
+As configurações ficam em `config.json` e os erros em `meubaixadoryt.log`, os dois ao lado do programa (modo portátil). Se a pasta do programa não aceitar gravação, como `C:\Program Files`, eles e o motor vão para `%LOCALAPPDATA%\MeuBaixadorYT`.
 
 ## Problemas comuns
 
@@ -87,6 +88,7 @@ As configurações ficam em `config.json` e os erros em `meubaixadoryt.log`, os 
 - **"Vídeo com restrição de idade" ou "privado":** o app não faz login, então esses vídeos não baixam.
 - **O 4K saiu em 1080p:** desmarque **Máx. compatibilidade (H.264)**.
 - **O vídeo não toca na TV ou no celular:** deixe **Máx. compatibilidade (H.264)** marcado.
+- **"O MeuBaixadorYT já está aberto":** só uma janela do app funciona por vez. Procure a janela na barra de tarefas.
 - **O preparo do motor falhou:** confira a internet e clique em **Tentar de novo**. Se a sua rede bloqueia o GitHub, use a opção do Python.
 - **Antivírus ou SmartScreen avisam sobre o `.exe`:** é comum em programas novos feitos com PyInstaller, e mais ainda nos que baixam arquivos. Confira o arquivo `.sha256` do release ou rode pelo `abrir.bat`, onde você vê todo o código.
 

@@ -30,16 +30,16 @@ import nucleo
 from boas_vindas import BoasVindas
 from tema import (ACENTO, ACENTO_ESCURO, ANDAMENTO, APAGADO, BORDA, BORDA_CLARA, ERRO,
                   FAMILIA, FUNDO, PAINEL, PERIGO, PERIGO_ESCURO, SUCESSO, TEXTO, TEXTO_SUAVE,
-                  desenhar_icone, fonte)
+                  aplicar_icone, fonte)
 
 try:
     from tkinterdnd2 import DND_TEXT, TkinterDnD
 except Exception:  # arrastar e soltar é opcional
     DND_TEXT = TkinterDnD = None
 
-ARQ_CONFIG = motor.PASTA / "config.json"
-ARQ_LOG = motor.PASTA / "meubaixadoryt.log"
-RECURSOS = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+ARQ_CONFIG = motor.PASTA_DADOS / "config.json"
+ARQ_LOG = motor.PASTA_DADOS / "meubaixadoryt.log"
+ARQ_TRAVA = motor.PASTA_DADOS / "instancia.lock"
 URL_REPO = f"https://github.com/{nucleo.REPOSITORIO}"
 log = logging.getLogger("meubaixadoryt")
 
@@ -84,6 +84,7 @@ class Item:
     estado: str = NA_FILA
     detalhe: str = ""
     arquivos: list = field(default_factory=list)
+    ids: set = field(default_factory=set)        # ids dos vídeos (para limpar .part)
 
 
 class App:
@@ -118,13 +119,7 @@ class App:
     # ----- configuração ---------------------------------------------------
 
     def _ler_config(self):
-        cfg = dict(PADRAO)
-        try:
-            cfg.update(json.loads(ARQ_CONFIG.read_text(encoding="utf-8")))
-        except FileNotFoundError:
-            pass
-        except Exception:
-            log.exception("config.json inválido, usando padrões")
+        cfg = nucleo.carregar_config(ARQ_CONFIG, PADRAO)
         if not versao_maior(cfg.get("versao_nova") or "0", nucleo.VERSAO):
             cfg.pop("versao_nova", None)   # já atualizou
         return cfg
@@ -224,7 +219,8 @@ class App:
         estilo = ttk.Style()
         estilo.theme_use("clam")
         estilo.configure("Fila.Treeview", background=PAINEL, fieldbackground=PAINEL,
-                         foreground=TEXTO, rowheight=36, borderwidth=0, relief="flat",
+                         foreground=TEXTO, rowheight=self._px(36), borderwidth=0,
+                         relief="flat",
                          bordercolor=PAINEL, lightcolor=PAINEL, darkcolor=PAINEL,
                          font=(FAMILIA, 11))
         estilo.configure("Fila.Treeview.Heading", background=PAINEL, foreground=TEXTO_SUAVE,
@@ -239,8 +235,8 @@ class App:
         self.lista.heading("formato", text="FORMATO", anchor="center")
         self.lista.heading("estado", text="STATUS", anchor="center")
         self.lista.column("titulo", width=320, anchor="w")
-        self.lista.column("formato", width=150, anchor="center", stretch=False)
-        self.lista.column("estado", width=150, anchor="center", stretch=False)
+        self.lista.column("formato", width=self._px(150), anchor="center", stretch=False)
+        self.lista.column("estado", width=self._px(175), anchor="center", stretch=False)
         self.lista.tag_configure(BAIXANDO, foreground=ANDAMENTO)
         self.lista.tag_configure(CONCLUIDO, foreground=SUCESSO)
         self.lista.tag_configure(FALHOU, foreground=ERRO)
@@ -328,6 +324,13 @@ class App:
         self._ajustar_modo()
         self._mostrar_pasta()
 
+    def _px(self, n: int) -> int:
+        """Converte pixels para a escala do Windows (125%, 150%…). O ttk não escala sozinho."""
+        try:
+            return round(n * ctk.ScalingTracker.get_window_scaling(self.root))
+        except Exception:
+            return n
+
     def _ajustar_modo(self):
         audio = self.var_modo.get() == "Áudio"
         estado = "disabled" if audio else "normal"
@@ -341,7 +344,7 @@ class App:
             self.menu_qualidade.configure(values=nucleo.QUALIDADES, variable=self.var_qualidade)
 
     def _mostrar_pasta(self):
-        p = self.var_pasta.get()
+        p = str(nucleo.pasta_valida(self.var_pasta.get()))
         self.lbl_pasta.configure(text=p if len(p) <= 60 else "…" + p[-58:])
 
     def status(self, texto):
@@ -380,14 +383,21 @@ class App:
         agora = time.time()
         if agora - self.config.get("ultima_verificacao", 0) < UM_DIA:
             return
-        self.config["ultima_verificacao"] = agora
-        self._agendar_salvar()
         m = self.motor
+
+        def marcar_dia():
+            self.config["ultima_verificacao"] = agora
+            self._agendar_salvar()
 
         def trabalho():
             if m is not None and m.modo == "binario" and self.var_atualizar_auto.get():
-                ok, msg = motor.atualizar(m)
+                # esperar=False: se um download já começou, não troca o yt-dlp agora
+                ok, msg = motor.atualizar(m, esperar=False)
                 log.info("Atualização automática do motor: %s %s", ok, msg)
+                if not ok and "em uso" in msg:
+                    return self.fila.put(lambda: self.root.after(10 * 60_000,
+                                                                 self._verificar_atualizacoes))
+            self.fila.put(marcar_dia)
             try:
                 req = urllib.request.Request(
                     f"https://api.github.com/repos/{nucleo.REPOSITORIO}/releases/latest",
@@ -438,7 +448,7 @@ class App:
 
     def opcoes_atuais(self) -> nucleo.Opcoes:
         return nucleo.Opcoes(
-            pasta=Path(self.var_pasta.get()), audio=self.var_modo.get() == "Áudio",
+            pasta=nucleo.pasta_valida(self.var_pasta.get()), audio=self.var_modo.get() == "Áudio",
             qualidade=self.var_qualidade.get(), playlist=self.var_playlist.get(),
             legendas=self.var_legendas.get(), compativel=self.var_compat.get(),
             kbps=self.var_kbps.get())
@@ -446,12 +456,16 @@ class App:
     def adicionar(self, links: list[str]) -> int:
         if not links:
             return 0
+        avisos = []
         for url in links:
-            item = Item(id=str(next(self._ids)), url=url, op=self.opcoes_atuais())
+            op, aviso = nucleo.ajustar_opcoes(url, self.opcoes_atuais())
+            if aviso:
+                avisos.append(aviso)
+            item = Item(id=str(next(self._ids)), url=url, op=op)
             self.itens[item.id] = item
             self.lista.insert("", "end", iid=item.id, values=self._valores(item))
         self.lbl_vazio.place_forget()
-        self.status(f"{len(links)} link(s) adicionado(s) à fila.")
+        self.status(avisos[0] if avisos else f"{len(links)} link(s) adicionado(s) à fila.")
         if self.var_auto.get():
             self.iniciar()
         return len(links)
@@ -519,8 +533,16 @@ class App:
         info = {}
 
         def evento(tipo, d):
+            if tipo == "aguardando":
+                item.detalhe = "Aguardando…"
+                return self.fila.put(lambda: (
+                    self._atualizar_linha(item),
+                    self.status("Esperando a atualização do motor terminar…")))
             if tipo == "info":
+                info.clear()
                 info.update(d)
+                if d.get("id"):
+                    item.ids.add(d["id"])
                 titulo = d.get("playlist_title") if item.op.playlist else d.get("title")
                 item.titulo = titulo or d.get("title") or item.titulo
                 return self.fila.put(lambda: self._atualizar_linha(item))
@@ -662,11 +684,16 @@ class App:
         self.iniciar()
 
     def remover_selecionados(self):
+        apagados = 0
         for item in self._selecionados():
             if item is self._atual:
                 continue  # o que está baixando só sai depois de cancelar
+            if item.estado != CONCLUIDO:
+                apagados += len(nucleo.limpar_parciais(item.op.pasta_final, item.ids))
             self.lista.delete(item.id)
             del self.itens[item.id]
+        if apagados:
+            self.status(f"Removido. {apagados} arquivo(s) incompleto(s) apagado(s).")
         self._checar_vazio()
 
     def limpar_concluidos(self):
@@ -689,7 +716,7 @@ class App:
             self.var_pasta.set(str(Path(d)))
 
     def abrir_pasta(self):
-        self._abrir(Path(self.var_pasta.get()))
+        self._abrir(nucleo.pasta_valida(self.var_pasta.get()))
 
     def _abrir(self, caminho: Path, criar=True):
         try:
@@ -712,6 +739,7 @@ class App:
         janela = ctk.CTkToplevel(self.root, fg_color=FUNDO)
         self._janela_config = janela
         janela.title("Configurações")
+        aplicar_icone(janela)
         janela.geometry("540x620")
         janela.minsize(500, 480)
         janela.transient(self.root)
@@ -875,26 +903,27 @@ def criar_janela():
         root = ctk.CTk()
     root.report_callback_exception = (
         lambda tipo, valor, tb: log.error("Erro na interface", exc_info=(tipo, valor, tb)))
-    ico = RECURSOS / "assets" / "icone.ico"
-    if sys.platform == "win32" and ico.exists():
-        root.after(250, lambda: root.iconbitmap(str(ico)))  # depois do ícone padrão do CTk
-    else:
-        try:
-            from PIL import ImageTk
-            img = ImageTk.PhotoImage(desenhar_icone(64))
-            root.after(250, lambda: root.iconphoto(True, img))
-            root._icone_ref = img
-        except Exception:
-            pass
+    aplicar_icone(root, principal=True)
     return root
 
 
 def main():
     configurar_log()
+    trava = nucleo.TravaInstancia(ARQ_TRAVA)
+    if not trava.adquirir():
+        aviso = tk.Tk()
+        aviso.withdraw()
+        messagebox.showinfo("MeuBaixadorYT", "O MeuBaixadorYT já está aberto.\n\n"
+                            "Procure a janela na barra de tarefas.", parent=aviso)
+        aviso.destroy()
+        return
     aplicar_tema()
     root = criar_janela()
     App(root)
-    root.mainloop()
+    try:
+        root.mainloop()
+    finally:
+        trava.liberar()
 
 
 if __name__ == "__main__":

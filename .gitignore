@@ -5,6 +5,7 @@ __pycache__/
 # Pessoal / gerado em uso
 config.json
 motor/
+instancia.lock
 
 # Logs e empacotamento
 *.log
