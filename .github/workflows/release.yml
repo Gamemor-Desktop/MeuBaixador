@@ -31,21 +31,21 @@ jobs:
       # O motor (yt-dlp, Deno, ffmpeg) NÃO vai dentro do .exe: o app baixa os binários
       # oficiais na primeira execução, e assim o yt-dlp pode se atualizar sozinho.
       - run: >
-          python -m PyInstaller --noconfirm --onefile --noconsole --name MeuBaixadorYT
+          python -m PyInstaller --noconfirm --onefile --noconsole --name MeuBaixador
           --icon assets/icone.ico --add-data "assets;assets"
           --collect-all tkinterdnd2 --collect-all customtkinter
           --exclude-module yt_dlp --exclude-module imageio_ffmpeg --exclude-module deno
-          meubaixadoryt.py
+          meubaixador.py
 
       - name: Gerar SHA-256
         shell: pwsh
         run: |
-          $h = (Get-FileHash dist/MeuBaixadorYT.exe -Algorithm SHA256).Hash.ToLower()
-          "$h  MeuBaixadorYT.exe" | Out-File -Encoding ascii dist/MeuBaixadorYT.exe.sha256
+          $h = (Get-FileHash dist/MeuBaixador.exe -Algorithm SHA256).Hash.ToLower()
+          "$h  MeuBaixador.exe" | Out-File -Encoding ascii dist/MeuBaixador.exe.sha256
 
       - uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/MeuBaixadorYT.exe
-            dist/MeuBaixadorYT.exe.sha256
+            dist/MeuBaixador.exe
+            dist/MeuBaixador.exe.sha256
           generate_release_notes: true

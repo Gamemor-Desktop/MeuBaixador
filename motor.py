@@ -1,5 +1,5 @@
 """
-O "motor" do MeuBaixadorYT: yt-dlp (faz o download), Deno (o YouTube exige um
+O "motor" do MeuBaixador: yt-dlp (faz o download), Deno (o YouTube exige um
 interpretador de JavaScript) e ffmpeg (junta áudio e vídeo, converte para MP3).
 
 Há dois jeitos de ter o motor:
@@ -42,12 +42,12 @@ def _pode_escrever(pasta: Path) -> bool:
 
 def _pasta_alternativa() -> Path:
     base = os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share"
-    return Path(base) / "MeuBaixadorYT"
+    return Path(base) / "MeuBaixador"
 
 
 def escolher_pasta_dados(app: Path, alternativa: Path) -> Path:
     """Onde ficam motor/, config.json e o log: ao lado do app (modo portátil) se der para
-    escrever lá; senão (ex.: C:\\Program Files) em %LOCALAPPDATA%\\MeuBaixadorYT."""
+    escrever lá; senão (ex.: C:\\Program Files) em %LOCALAPPDATA%\\MeuBaixador."""
     if _pode_escrever(app):
         return app
     alternativa.mkdir(parents=True, exist_ok=True)
@@ -172,7 +172,7 @@ def _mover(origem, destino) -> None:
 
 
 def _baixar_arquivo(url, destino: Path, progresso, cancelar, estimado):
-    req = urllib.request.Request(url, headers={"User-Agent": "MeuBaixadorYT"})
+    req = urllib.request.Request(url, headers={"User-Agent": "MeuBaixador"})
     with urllib.request.urlopen(req, timeout=60) as r, open(destino, "wb") as f:
         total = int(r.headers.get("Content-Length") or 0) or estimado
         feito = 0
@@ -283,7 +283,7 @@ def _atualizar(motor: Motor) -> tuple[bool, str]:
                 _rodar([motor.deno, "upgrade"], timeout=300)  # falha aqui não é grave
         else:
             r = _rodar([motor.comando[0], "-m", "pip", "install", "-U", "-q",
-                        "--disable-pip-version-check", "yt-dlp[default]", "deno"], timeout=600)
+                        "--disable-pip-version-check", "yt-dlp[default,curl-cffi]", "deno"], timeout=600)
     except Exception as e:  # noqa: BLE001
         return False, str(e)
     saida = (r.stdout + r.stderr).strip()

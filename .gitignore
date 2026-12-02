@@ -4,6 +4,9 @@ __pycache__/
 
 # Pessoal / gerado em uso
 config.json
+# Login importado nos sites: dá acesso à conta, nunca versionar
+cookies.txt
+*cookies*.txt
 motor/
 instancia.lock
 

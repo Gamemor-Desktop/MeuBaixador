@@ -20,4 +20,4 @@ labels: bug
 - Versão do motor (em Configurações):
 - Vídeo, áudio ou playlist? Qual qualidade?
 
-**Trecho do `meubaixadoryt.log`** (opcional, sem dados pessoais)
+**Trecho do `meubaixador.log`** (opcional, sem dados pessoais)

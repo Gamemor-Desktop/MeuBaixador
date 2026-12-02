@@ -1,5 +1,5 @@
 """
-Lógica do MeuBaixadorYT sem interface: monta a linha de comando do yt-dlp, roda o
+Lógica do MeuBaixador sem interface: monta a linha de comando do yt-dlp, roda o
 download e interpreta o progresso. Também funciona sozinho pela linha de comando:
 
     python nucleo.py URL [URL ...] [--audio] [--qualidade 1080] [--pasta D:\\Videos]
@@ -18,9 +18,9 @@ from pathlib import Path
 import motor
 
 VERSAO = "1.0.0"
-REPOSITORIO = "Gamemor-Desktop/MeuBaixadorYT"
+REPOSITORIO = "Gamemor-Desktop/MeuBaixador"
 
-PASTA_PADRAO = Path.home() / "Videos" / "MeuBaixadorYT"
+PASTA_PADRAO = Path.home() / "Videos" / "MeuBaixador"
 QUALIDADES = ["Melhor", "2160", "1440", "1080", "720", "480", "360"]
 KBPS = ["128", "192", "256", "320"]
 
@@ -30,10 +30,43 @@ _P, _Q, _I, _F = "@@P ", "@@Q ", "@@I ", "@@F "
 
 # ----- links ---------------------------------------------------------------
 
+# Domínios aceitos mesmo colados sem "https://"
+_SEM_HTTPS = ("www.", "youtu.be/", "youtube.com/", "m.youtube.com/", "music.youtube.com/",
+              "instagram.com/", "tiktok.com/", "vm.tiktok.com/", "vt.tiktok.com/", "x.com/",
+              "twitter.com/", "facebook.com/", "m.facebook.com/", "fb.watch/", "threads.net/",
+              "threads.com/", "vimeo.com/", "reddit.com/", "twitch.tv/", "soundcloud.com/")
+
+# Domínio -> nome do site mostrado na fila
+SITES = {
+    "youtube.com": "YouTube", "youtu.be": "YouTube", "instagram.com": "Instagram",
+    "tiktok.com": "TikTok", "x.com": "X", "twitter.com": "X", "facebook.com": "Facebook",
+    "fb.watch": "Facebook", "threads.net": "Threads", "threads.com": "Threads",
+    "vimeo.com": "Vimeo", "reddit.com": "Reddit", "redd.it": "Reddit", "twitch.tv": "Twitch",
+    "soundcloud.com": "SoundCloud", "kwai.com": "Kwai", "pinterest.com": "Pinterest",
+}
+# Sites que exigem login para a maioria dos vídeos. Só neles o app manda os cookies:
+# no YouTube, cookies costumam causar mais problemas do que resolvem.
+SITES_COM_LOGIN = {"Instagram", "Facebook", "Threads", "X"}
+LOGINS = ("nenhum", "firefox", "arquivo")
+
+
 def parecer_link(texto: str) -> bool:
     t = texto.strip().lower()
-    return t.startswith(("http://", "https://", "www.", "youtu.be/", "youtube.com/",
-                         "m.youtube.com/", "music.youtube.com/"))
+    return t.startswith(("http://", "https://") + _SEM_HTTPS)
+
+
+def _dominio(url: str) -> str:
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    return host[4:] if host.startswith("www.") else host
+
+
+def detectar_site(url: str) -> str:
+    """Nome do site do link ("YouTube", "Instagram"…); para os outros, o domínio."""
+    host = _dominio(url)
+    for dominio, nome in SITES.items():
+        if host == dominio or host.endswith("." + dominio):
+            return nome
+    return host or "?"
 
 
 def separar_links(texto: str) -> list[str]:
@@ -59,6 +92,43 @@ def eh_playlist_pura(url: str) -> bool:
     return "v" not in q and not partes.path.startswith(("/shorts/", "/live/", "/embed/"))
 
 
+_INSTAGRAM_NAO_PERFIL = {"p", "reel", "reels", "tv", "stories", "explore", "accounts",
+                         "share", "direct", "s"}
+
+
+def tipo_de_link(url: str) -> str:
+    """"video", "playlist" ou "perfil" (canal/perfil inteiro: pode ter milhares de vídeos)."""
+    site = detectar_site(url)
+    partes = [p for p in urllib.parse.urlsplit(url).path.split("/") if p]
+    if eh_playlist_pura(url):
+        return "playlist"
+    if site == "YouTube" and partes and (partes[0].startswith("@")
+                                        or partes[0] in ("channel", "c", "user")):
+        return "perfil"
+    if site == "TikTok" and len(partes) == 1 and partes[0].startswith("@"):
+        return "perfil"
+    if site == "Instagram" and len(partes) == 1 and partes[0] not in _INSTAGRAM_NAO_PERFIL:
+        return "perfil"
+    return "video"
+
+
+def validar_cookies(caminho) -> str | None:
+    """Erro do arquivo cookies.txt, ou None se ele parecer válido (formato Netscape)."""
+    try:
+        with open(caminho, encoding="utf-8", errors="replace") as f:
+            linhas = [ln for ln in (f.readline() for _ in range(50)) if ln.strip()]
+    except OSError:
+        return "Não consegui abrir o arquivo."
+    if not linhas:
+        return "O arquivo está vazio."
+    if linhas[0].startswith(("# Netscape HTTP Cookie File", "# HTTP Cookie File")):
+        return None
+    if any(ln.count("\t") >= 6 for ln in linhas if not ln.startswith("#")):
+        return None
+    return ("Esse arquivo não está no formato cookies.txt (Netscape). Exporte de novo com "
+            "uma extensão como “Get cookies.txt LOCALLY”.")
+
+
 # ----- opções --------------------------------------------------------------
 
 @dataclass
@@ -70,6 +140,8 @@ class Opcoes:
     legendas: bool = False
     compativel: bool = True
     kbps: str = "192"
+    login: str = "nenhum"            # "nenhum", "firefox" ou "arquivo"
+    cookies: Path | None = None      # cookies.txt quando login == "arquivo"
 
     @property
     def pasta_final(self) -> Path:
@@ -92,8 +164,12 @@ def ajustar_opcoes(url: str, op: "Opcoes") -> tuple["Opcoes", str | None]:
     O --no-playlist do yt-dlp só vale para links com vídeo E lista; num link de playlist
     pura ele baixaria tudo solto na pasta. Então, nesse caso, liga o modo playlist.
     """
-    if not op.playlist and eh_playlist_pura(url):
+    tipo = tipo_de_link(url)
+    if not op.playlist and tipo == "playlist":
         return replace(op, playlist=True), "Link de playlist: vou baixar a playlist inteira."
+    if not op.playlist and tipo == "perfil":
+        return (replace(op, playlist=True),
+                "Link de perfil/canal: vou baixar todos os vídeos, numa subpasta.")
     return op, None
 
 
@@ -107,10 +183,13 @@ def pasta_valida(texto) -> Path:
 
 
 def montar_argumentos(url: str, op: Opcoes, m: motor.Motor) -> list[str]:
+    # .100B corta o título em 100 bytes: no TikTok/Instagram o "título" é a legenda
+    # inteira do post, e o nome passaria do limite do Windows.
     if op.playlist:
-        modelo = "%(playlist_title|Playlist)s/%(playlist_index|0)03d - %(title)s [%(id)s].%(ext)s"
+        modelo = ("%(playlist_title|Playlist).80B/%(playlist_index|0)03d - "
+                  "%(title).100B [%(id)s].%(ext)s")
     else:
-        modelo = "%(title)s [%(id)s].%(ext)s"
+        modelo = "%(title).100B [%(id)s].%(ext)s"
     a = [*m.comando, "--ignore-config", "--color", "never", "--newline", "--progress",
          "--no-simulate", "--progress-delta", "0.3",
          "--progress-template",
@@ -126,6 +205,11 @@ def montar_argumentos(url: str, op: Opcoes, m: motor.Motor) -> list[str]:
         # Playlist: um vídeo indisponível não derruba o resto.
         # Legendas: sem isso, uma falha só na legenda (ex.: erro 429) cancelava o vídeo.
         a.append("--ignore-errors")
+    if detectar_site(url) in SITES_COM_LOGIN:
+        if op.login == "firefox":
+            a += ["--cookies-from-browser", "firefox"]
+        elif op.login == "arquivo" and op.cookies and Path(op.cookies).is_file():
+            a += ["--cookies", str(op.cookies)]
     if m.ffmpeg:
         a += ["--ffmpeg-location", m.ffmpeg]
     if m.deno:
@@ -166,6 +250,16 @@ def interpretar_linha(linha: str):
 _ERROS_CONHECIDOS = [
     # Do mais específico para o mais genérico: a primeira chave encontrada vence.
     ("video subtitles", "Não consegui baixar a legenda."),
+    ("login required", "Este conteúdo exige login. Em Configurações, ative “Usar meu login” "
+                       "(Firefox ou arquivo cookies.txt)."),
+    ("cookies are no longer valid", "Seu login expirou. Entre de novo no site pelo Firefox "
+                                    "(ou exporte um cookies.txt novo)."),
+    ("firefox cookies database", "Não achei o login do Firefox neste PC. Entre no site pelo "
+                                 "Firefox ou use um arquivo cookies.txt."),
+    ("impersonat", "Falta um componente do motor para este site. Atualize o motor em "
+                   "Configurações."),
+    ("There is no video in this post", "Esse post não tem vídeo (só fotos)."),
+    ("IP address is blocked", "O site bloqueou seu IP temporariamente. Tente mais tarde."),
     ("Private video", "Vídeo privado."),
     ("Sign in to confirm your age", "Vídeo com restrição de idade (o YouTube exige login)."),
     ("Sign in to confirm you", "O YouTube pediu verificação anti-robô. Espere um pouco e "
@@ -177,7 +271,7 @@ _ERROS_CONHECIDOS = [
                                           "Tente outra qualidade."),
     ("Unsupported URL", "Esse link não é de um vídeo suportado."),
     ("is not a valid URL", "Esse link não é válido."),
-    ("HTTP Error 429", "Muitos pedidos seguidos ao YouTube (erro 429). Espere alguns minutos."),
+    ("HTTP Error 429", "Muitos pedidos seguidos ao site (erro 429). Espere alguns minutos."),
     ("HTTP Error 404", "Link não encontrado (erro 404)."),
     ("HTTP Error 403", "Acesso negado pelo site (erro 403). Tente atualizar o motor."),
     ("No space left", "Disco cheio."),
@@ -229,7 +323,8 @@ def _valor_ok(chave, valor, padrao) -> bool:
         return isinstance(valor, (int, float)) and not isinstance(valor, bool)
     if not isinstance(valor, type(padrao)):
         return False
-    permitidos = {"modo": ("Vídeo", "Áudio"), "qualidade": QUALIDADES, "kbps": KBPS}
+    permitidos = {"modo": ("Vídeo", "Áudio"), "qualidade": QUALIDADES, "kbps": KBPS,
+                  "login": LOGINS}
     return valor in permitidos.get(chave, (valor,))
 
 
@@ -389,7 +484,7 @@ class Execucao:
 # ----- linha de comando ------------------------------------------------------
 
 def cli(argv: list[str]) -> int:
-    p = argparse.ArgumentParser(prog="nucleo.py", description="Baixa vídeos/áudios do YouTube.")
+    p = argparse.ArgumentParser(prog="nucleo.py", description="Baixa vídeos/áudios do YouTube, Instagram, TikTok e outros.")
     p.add_argument("urls", nargs="+")
     p.add_argument("--audio", action="store_true", help="só o áudio, em MP3")
     p.add_argument("--qualidade", default="Melhor", choices=QUALIDADES)
@@ -398,13 +493,18 @@ def cli(argv: list[str]) -> int:
     p.add_argument("--playlist", action="store_true", help="baixar a playlist inteira")
     p.add_argument("--legendas", action="store_true", help="embutir legendas pt/en")
     p.add_argument("--compativel", action="store_true", help="preferir H.264")
+    p.add_argument("--firefox", action="store_true",
+                   help="usar o login do Firefox (Instagram, X, Facebook, Threads)")
+    p.add_argument("--cookies", help="arquivo cookies.txt com o login dos sites")
     a = p.parse_args(argv)
 
     m = motor.localizar()
     if m is None:
         print("Motor não encontrado. Rode: pip install -r requirements-motor.txt")
         return 2
-    op = Opcoes(Path(a.pasta), a.audio, a.qualidade, a.playlist, a.legendas, a.compativel, a.kbps)
+    login = "arquivo" if a.cookies else ("firefox" if a.firefox else "nenhum")
+    op = Opcoes(Path(a.pasta), a.audio, a.qualidade, a.playlist, a.legendas, a.compativel,
+                a.kbps, login, Path(a.cookies) if a.cookies else None)
 
     def evento(tipo, d):
         if tipo == "info":

@@ -9,18 +9,18 @@ if errorlevel 1 (
     exit /b 1
 )
 echo Gerando o executavel (leva alguns minutos)...
-python -m PyInstaller --noconfirm --onefile --noconsole --name MeuBaixadorYT --icon assets\icone.ico --add-data "assets;assets" --collect-all tkinterdnd2 --collect-all customtkinter --exclude-module yt_dlp --exclude-module imageio_ffmpeg --exclude-module deno meubaixadoryt.py
+python -m PyInstaller --noconfirm --onefile --noconsole --name MeuBaixador --icon assets\icone.ico --add-data "assets;assets" --collect-all tkinterdnd2 --collect-all customtkinter --exclude-module yt_dlp --exclude-module imageio_ffmpeg --exclude-module deno meubaixador.py
 if errorlevel 1 (
     echo Falha ao gerar o executavel.
     pause
     exit /b 1
 )
-if not exist "dist\MeuBaixadorYT.exe" (
-    echo O PyInstaller terminou, mas o dist\MeuBaixadorYT.exe nao apareceu.
+if not exist "dist\MeuBaixador.exe" (
+    echo O PyInstaller terminou, mas o dist\MeuBaixador.exe nao apareceu.
     pause
     exit /b 1
 )
 echo.
-echo Pronto: dist\MeuBaixadorYT.exe
+echo Pronto: dist\MeuBaixador.exe
 echo Na primeira vez que abrir, ele baixa o motor (yt-dlp, Deno e ffmpeg) para a pasta "motor".
 pause

@@ -16,9 +16,9 @@ MOTOR_FALSO = motor.Motor("binario", ["yt-dlp"], None, None)
 # ----- Bug 1: .exe numa pasta sem permissão de escrita (ex.: Program Files) ----------
 
 def test_dados_vao_para_alternativa_se_pasta_do_app_nao_aceita_escrita(tmp_path, monkeypatch):
-    app = tmp_path / "Program Files" / "MeuBaixadorYT"
+    app = tmp_path / "Program Files" / "MeuBaixador"
     app.mkdir(parents=True)
-    alternativa = tmp_path / "AppData" / "MeuBaixadorYT"
+    alternativa = tmp_path / "AppData" / "MeuBaixador"
     monkeypatch.setattr(motor, "_pode_escrever", lambda p: p != app)
     assert motor.escolher_pasta_dados(app, alternativa) == alternativa
     assert alternativa.is_dir()

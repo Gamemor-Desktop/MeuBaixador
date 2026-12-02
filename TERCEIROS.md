@@ -1,6 +1,6 @@
 # Componentes de terceiros
 
-## Dentro do `MeuBaixadorYT.exe`
+## Dentro do `MeuBaixador.exe`
 
 | Componente | Licença |
 |---|---|
@@ -12,7 +12,7 @@
 
 ## Baixados pelo app na primeira execução (pasta `motor/`)
 
-Estes programas **não são distribuídos** junto com o MeuBaixadorYT. O app baixa os executáveis oficiais direto dos repositórios de cada projeto:
+Estes programas **não são distribuídos** junto com o MeuBaixador. O app baixa os executáveis oficiais direto dos repositórios de cada projeto:
 
 | Componente | Licença | Origem |
 |---|---|---|
@@ -27,5 +27,6 @@ O código-fonte do FFmpeg está em <https://ffmpeg.org/download.html>, e os scri
 | Pacote | Licença |
 |---|---|
 | yt-dlp (+ yt-dlp-ejs) | Unlicense |
+| curl_cffi (imitação de navegador, usada pelo Instagram) | MIT |
 | deno (PyPI) | MIT |
 | imageio-ffmpeg | BSD-2 (o binário do FFmpeg que ele traz segue a licença do FFmpeg) |

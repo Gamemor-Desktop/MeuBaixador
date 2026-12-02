@@ -22,7 +22,7 @@ if not defined PY (
 :deps
 echo Verificando bibliotecas (so demora na primeira vez)...
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt -r requirements-motor.txt -q --disable-pip-version-check || goto :erro
-start "" ".venv\Scripts\pythonw.exe" "%~dp0meubaixadoryt.py"
+start "" ".venv\Scripts\pythonw.exe" "%~dp0meubaixador.py"
 exit /b 0
 
 :erro

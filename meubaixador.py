@@ -1,5 +1,5 @@
 """
-MeuBaixadorYT — interface (CustomTkinter, mesmo visual do Meu Soundpad).
+MeuBaixador — interface (CustomTkinter, mesmo visual do Meu Soundpad).
 
 Cole links no topo; eles entram na fila e são baixados um de cada vez, cada um com as
 opções que estavam marcadas no painel da direita quando foi adicionado.
@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import queue
+import shutil
 import subprocess
 import sys
 import threading
@@ -38,10 +39,11 @@ except Exception:  # arrastar e soltar é opcional
     DND_TEXT = TkinterDnD = None
 
 ARQ_CONFIG = motor.PASTA_DADOS / "config.json"
-ARQ_LOG = motor.PASTA_DADOS / "meubaixadoryt.log"
+ARQ_LOG = motor.PASTA_DADOS / "meubaixador.log"
 ARQ_TRAVA = motor.PASTA_DADOS / "instancia.lock"
+ARQ_COOKIES = motor.PASTA_DADOS / "cookies.txt"     # login importado; nunca vai para o log
 URL_REPO = f"https://github.com/{nucleo.REPOSITORIO}"
-log = logging.getLogger("meubaixadoryt")
+log = logging.getLogger("meubaixador")
 
 # Estados de um item da fila
 NA_FILA, BAIXANDO, CONCLUIDO, FALHOU, CANCELADO = "fila", "baixando", "ok", "erro", "cancelado"
@@ -51,7 +53,9 @@ TEXTO_ESTADO = {NA_FILA: "Na fila", BAIXANDO: "Baixando…", CONCLUIDO: "✓ Con
 PADRAO = {"pasta": str(nucleo.PASTA_PADRAO), "modo": "Vídeo", "qualidade": "1080",
           "playlist": False, "legendas": False, "compativel": True, "kbps": "192",
           "auto": True, "abrir_ao_terminar": False, "atualizar_auto": True,
-          "ultima_verificacao": 0, "boas_vindas_vista": False}
+          "ultima_verificacao": 0, "boas_vindas_vista": False, "login": "nenhum"}
+NOMES_LOGIN = {"nenhum": "Não usar", "firefox": "Login do Firefox",
+               "arquivo": "Arquivo cookies.txt"}
 UM_DIA = 20 * 3600
 
 
@@ -103,7 +107,7 @@ class App:
         self.config = self._ler_config()
         self.motor = motor.localizar()
 
-        root.title("MeuBaixadorYT")
+        root.title("MeuBaixador")
         root.geometry("980x680")
         root.minsize(840, 620)
 
@@ -137,7 +141,7 @@ class App:
             "legendas": self.var_legendas.get(), "compativel": self.var_compat.get(),
             "kbps": self.var_kbps.get(), "auto": self.var_auto.get(),
             "abrir_ao_terminar": self.var_abrir.get(),
-            "atualizar_auto": self.var_atualizar_auto.get(),
+            "atualizar_auto": self.var_atualizar_auto.get(), "login": self.var_login.get(),
         })
         try:
             ARQ_CONFIG.write_text(json.dumps(self.config, indent=2, ensure_ascii=False),
@@ -159,9 +163,10 @@ class App:
         self.var_auto = tk.BooleanVar(value=c["auto"])
         self.var_abrir = tk.BooleanVar(value=c["abrir_ao_terminar"])
         self.var_atualizar_auto = tk.BooleanVar(value=c["atualizar_auto"])
+        self.var_login = tk.StringVar(value=c["login"])
         for var in (self.var_pasta, self.var_modo, self.var_qualidade, self.var_playlist,
                     self.var_legendas, self.var_compat, self.var_kbps, self.var_auto,
-                    self.var_abrir, self.var_atualizar_auto):
+                    self.var_abrir, self.var_atualizar_auto, self.var_login):
             var.trace_add("write", lambda *a: self._agendar_salvar())
         self.var_modo.trace_add("write", lambda *a: self._ajustar_modo())
         self.var_pasta.trace_add("write", lambda *a: self._mostrar_pasta())
@@ -184,7 +189,7 @@ class App:
                                         fg_color=BORDA)
         self.barra.set(0)
         self.barra.pack(side="right", padx=16)
-        self.lbl_status = ctk.CTkLabel(rodape, text="Cole um link do YouTube para começar.",
+        self.lbl_status = ctk.CTkLabel(rodape, text="Cole um link de vídeo para começar.",
                                        anchor="w", text_color=TEXTO_SUAVE, font=fonte(12))
         self.lbl_status.pack(side="left", fill="x", expand=True, padx=16, pady=10)
 
@@ -193,7 +198,8 @@ class App:
         topo.pack(fill="x", padx=16, pady=(16, 8))
         self.entrada = ctk.CTkEntry(
             topo, height=38, font=fonte(13), fg_color=PAINEL, border_color=BORDA,
-            placeholder_text="Cole aqui o link do vídeo ou playlist…  (Ctrl+V e Enter)")
+            placeholder_text="Cole o link do vídeo: YouTube, Instagram, TikTok, X…  "
+                             "(Ctrl+V e Enter)")
         self.entrada.pack(side="left", fill="x", expand=True)
         self.entrada.bind("<Return>", lambda e: self.adicionar_da_entrada())
         botao_topo = dict(height=38, font=fonte(13), fg_color=PAINEL, hover_color=BORDA,
@@ -229,13 +235,15 @@ class App:
         estilo.map("Fila.Treeview", background=[("selected", ACENTO_ESCURO)],
                    foreground=[("selected", "white")])
         estilo.map("Fila.Treeview.Heading", background=[("active", PAINEL)])
-        self.lista = ttk.Treeview(quadro_lista, columns=("titulo", "formato", "estado"),
+        self.lista = ttk.Treeview(quadro_lista, columns=("titulo", "site", "formato", "estado"),
                                   show="headings", selectmode="extended", style="Fila.Treeview")
         self.lista.heading("titulo", text="VÍDEO", anchor="w")
+        self.lista.heading("site", text="SITE", anchor="center")
         self.lista.heading("formato", text="FORMATO", anchor="center")
         self.lista.heading("estado", text="STATUS", anchor="center")
         self.lista.column("titulo", width=320, anchor="w")
-        self.lista.column("formato", width=self._px(150), anchor="center", stretch=False)
+        self.lista.column("site", width=self._px(95), anchor="center", stretch=False)
+        self.lista.column("formato", width=self._px(140), anchor="center", stretch=False)
         self.lista.column("estado", width=self._px(175), anchor="center", stretch=False)
         self.lista.tag_configure(BAIXANDO, foreground=ANDAMENTO)
         self.lista.tag_configure(CONCLUIDO, foreground=SUCESSO)
@@ -360,7 +368,7 @@ class App:
         preparar = self.motor is None and motor.pode_preparar()
         if self.motor is None and not preparar:
             messagebox.showerror(
-                "MeuBaixadorYT", "Motor de download não encontrado.\n\n"
+                "MeuBaixador", "Motor de download não encontrado.\n\n"
                 "Rode o abrir.bat (ele instala tudo) ou:\n"
                 "pip install -r requirements-motor.txt")
         self._boas_vindas = BoasVindas(self.root, preparar, self._boas_vindas_fechou)
@@ -374,7 +382,7 @@ class App:
         if self.motor is None:
             self.status("O motor ainda não foi preparado. Clique em ? para tentar de novo.")
         else:
-            self.status("Pronto! Cole um link do YouTube para começar.")
+            self.status("Pronto! Cole um link de vídeo para começar.")
             self.root.after(1500, self._verificar_atualizacoes)
         self.entrada.focus_set()
 
@@ -401,7 +409,7 @@ class App:
             try:
                 req = urllib.request.Request(
                     f"https://api.github.com/repos/{nucleo.REPOSITORIO}/releases/latest",
-                    headers={"User-Agent": "MeuBaixadorYT"})
+                    headers={"User-Agent": "MeuBaixador"})
                 with urllib.request.urlopen(req, timeout=15) as r:
                     tag = json.load(r).get("tag_name", "")
             except Exception:
@@ -451,21 +459,30 @@ class App:
             pasta=nucleo.pasta_valida(self.var_pasta.get()), audio=self.var_modo.get() == "Áudio",
             qualidade=self.var_qualidade.get(), playlist=self.var_playlist.get(),
             legendas=self.var_legendas.get(), compativel=self.var_compat.get(),
-            kbps=self.var_kbps.get())
+            kbps=self.var_kbps.get(), login=self.var_login.get(), cookies=ARQ_COOKIES)
 
     def adicionar(self, links: list[str]) -> int:
         if not links:
             return 0
-        avisos = []
+        avisos, adicionados = [], 0
         for url in links:
+            if nucleo.tipo_de_link(url) == "perfil" and not self.var_playlist.get() and not \
+                    messagebox.askyesno(
+                        "MeuBaixador", f"Este link é de um perfil ou canal inteiro:\n\n{url}\n\n"
+                        "Baixar TODOS os vídeos dele? Pode ser muita coisa.", parent=self.root):
+                continue
             op, aviso = nucleo.ajustar_opcoes(url, self.opcoes_atuais())
+            adicionados += 1
             if aviso:
                 avisos.append(aviso)
             item = Item(id=str(next(self._ids)), url=url, op=op)
             self.itens[item.id] = item
             self.lista.insert("", "end", iid=item.id, values=self._valores(item))
+        if not adicionados:
+            self.status("Nada adicionado.")
+            return len(links)          # os links eram válidos; o usuário só desistiu
         self.lbl_vazio.place_forget()
-        self.status(avisos[0] if avisos else f"{len(links)} link(s) adicionado(s) à fila.")
+        self.status(avisos[0] if avisos else f"{adicionados} link(s) adicionado(s) à fila.")
         if self.var_auto.get():
             self.iniciar()
         return len(links)
@@ -473,7 +490,7 @@ class App:
     def _valores(self, item: Item):
         estado = (item.detalhe if item.estado == BAIXANDO and item.detalhe
                   else TEXTO_ESTADO[item.estado])
-        return (item.titulo or item.url, item.op.descricao, estado)
+        return (item.titulo or item.url, nucleo.detectar_site(item.url), item.op.descricao, estado)
 
     def _atualizar_linha(self, item: Item):
         if self.lista.exists(item.id):
@@ -727,7 +744,7 @@ class App:
             else:
                 subprocess.Popen(["xdg-open", str(caminho)])
         except OSError as e:
-            messagebox.showwarning("MeuBaixadorYT", f"Não consegui abrir:\n{e}")
+            messagebox.showwarning("MeuBaixador", f"Não consegui abrir:\n{e}")
 
     # ----- configurações --------------------------------------------------
 
@@ -772,6 +789,32 @@ class App:
                           button_hover_color=BORDA_CLARA, height=32
                           ).pack(fill="x", padx=16, pady=(2, 14))
 
+        quadro = secao("Login nos sites")
+        texto(quadro, "Instagram, X, Facebook e Threads exigem login para a maioria dos vídeos. "
+              "O app usa o seu login só nesses sites, e ele nunca sai deste computador.")
+        ctk.CTkSegmentedButton(
+            quadro, values=list(NOMES_LOGIN.values()), height=32, font=fonte(12),
+            fg_color=BORDA, unselected_color=BORDA, unselected_hover_color=BORDA_CLARA,
+            selected_color=ACENTO, selected_hover_color=ACENTO_ESCURO,
+            variable=tk.StringVar(value=NOMES_LOGIN[self.var_login.get()]),
+            command=lambda nome: self._escolher_login(nome, lbl_login)
+        ).pack(fill="x", padx=16, pady=(10, 0))
+        lbl_login = ctk.CTkLabel(quadro, text="", font=fonte(12), anchor="w", justify="left",
+                                 wraplength=440)
+        lbl_login.pack(fill="x", padx=16, pady=(8, 0))
+        linha_login = ctk.CTkFrame(quadro, fg_color="transparent")
+        linha_login.pack(fill="x", padx=16, pady=(8, 14))
+        linha_login.columnconfigure((0, 1), weight=1)
+        ctk.CTkButton(linha_login, text="Importar cookies.txt…", fg_color=BORDA,
+                      hover_color=BORDA_CLARA, height=32, font=fonte(12),
+                      command=lambda: self._importar_cookies(lbl_login)
+                      ).grid(row=0, column=0, sticky="ew", padx=(0, 4))
+        ctk.CTkButton(linha_login, text="Apagar login salvo", fg_color=BORDA,
+                      hover_color=BORDA_CLARA, height=32, font=fonte(12),
+                      command=lambda: self._apagar_cookies(lbl_login)
+                      ).grid(row=0, column=1, sticky="ew", padx=(4, 0))
+        self._mostrar_login(lbl_login)
+
         quadro = secao("Motor de download")
         modo = {"binario": "yt-dlp.exe oficial (pasta motor)",
                 "python": "pacote Python (requirements-motor.txt)"}
@@ -780,7 +823,7 @@ class App:
             text=f"{modo.get(self.motor.modo, '?')} · versão …" if self.motor
             else "Não preparado")
         lbl_versao.pack(fill="x", padx=16)
-        texto(quadro, "O YouTube muda com frequência. Se os downloads começarem a falhar, "
+        texto(quadro, "Os sites mudam com frequência. Se os downloads começarem a falhar, "
               "atualize o motor.", topo=2)
         sw = ctk.CTkSwitch(quadro, text="Atualizar automaticamente (1 vez por dia)",
                            variable=self.var_atualizar_auto, font=fonte(13))
@@ -797,7 +840,7 @@ class App:
             self._mostrar_versao_motor(lbl_versao)
 
         quadro = secao("Sobre")
-        texto(quadro, f"MeuBaixadorYT {nucleo.VERSAO} · licença MIT · código aberto")
+        texto(quadro, f"MeuBaixador {nucleo.VERSAO} · licença MIT · código aberto")
         if self.config.get("versao_nova"):
             ctk.CTkLabel(quadro, text=f"Versão nova disponível: {self.config['versao_nova']}",
                          text_color=SUCESSO, font=fonte(12, "bold"), anchor="w"
@@ -814,6 +857,63 @@ class App:
             ctk.CTkButton(linha, text=rot, fg_color=BORDA, hover_color=BORDA_CLARA, height=32,
                           font=fonte(12), command=cmd
                           ).grid(row=0, column=col, sticky="ew", padx=(0 if col == 0 else 4, 0))
+
+    # ----- login nos sites (cookies) -------------------------------------------
+
+    def _mostrar_login(self, rotulo):
+        modo = self.var_login.get()
+        if modo == "firefox":
+            txt, cor = ("Entre no Instagram (e nos outros sites) pelo Firefox, uma vez. "
+                        "Chrome e Edge não servem: eles protegem o login contra outros "
+                        "programas."), TEXTO
+        elif modo == "arquivo":
+            if ARQ_COOKIES.exists():
+                txt, cor = "✓ Arquivo cookies.txt importado.", SUCESSO
+            else:
+                txt, cor = ("Nenhum arquivo importado. Exporte um cookies.txt com uma extensão "
+                            "como “Get cookies.txt LOCALLY” e clique em Importar."), ERRO
+        else:
+            txt, cor = "Sem login: posts que exigem conta vão dar erro.", TEXTO_SUAVE
+        if rotulo.winfo_exists():
+            rotulo.configure(text=txt, text_color=cor)
+
+    def _escolher_login(self, nome, rotulo):
+        self.var_login.set(next(k for k, v in NOMES_LOGIN.items() if v == nome))
+        self._mostrar_login(rotulo)
+
+    def _importar_cookies(self, rotulo):
+        caminho = filedialog.askopenfilename(
+            parent=self._janela_config or self.root, title="Escolha o arquivo cookies.txt",
+            filetypes=[("cookies.txt", "*.txt"), ("Todos os arquivos", "*.*")])
+        if not caminho:
+            return
+        erro = nucleo.validar_cookies(caminho)
+        if erro:
+            messagebox.showwarning("MeuBaixador", erro, parent=self._janela_config)
+            return
+        try:
+            shutil.copyfile(caminho, ARQ_COOKIES)
+        except OSError as e:
+            messagebox.showwarning("MeuBaixador", f"Não consegui copiar o arquivo:\n{e}",
+                                   parent=self._janela_config)
+            return
+        self.var_login.set("arquivo")
+        self._mostrar_login(rotulo)
+        self.status("Login importado. Você pode apagar o cookies.txt original.")
+
+    def _apagar_cookies(self, rotulo):
+        try:
+            ARQ_COOKIES.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            messagebox.showwarning("MeuBaixador", f"Não consegui apagar:\n{e}",
+                                   parent=self._janela_config)
+            return
+        if self.var_login.get() == "arquivo":
+            self.var_login.set("nenhum")
+        self._mostrar_login(rotulo)
+        self.status("Login salvo apagado.")
 
     def _mostrar_versao_motor(self, rotulo):
         m = self.motor
@@ -865,7 +965,7 @@ class App:
 
     def sair(self):
         if self._trabalhando and not messagebox.askyesno(
-                "MeuBaixadorYT", "Ainda há um download em andamento. Sair mesmo assim?"):
+                "MeuBaixador", "Ainda há um download em andamento. Sair mesmo assim?"):
             return
         self.cancelar()
         self._salvar_config()
@@ -913,7 +1013,7 @@ def main():
     if not trava.adquirir():
         aviso = tk.Tk()
         aviso.withdraw()
-        messagebox.showinfo("MeuBaixadorYT", "O MeuBaixadorYT já está aberto.\n\n"
+        messagebox.showinfo("MeuBaixador", "O MeuBaixador já está aberto.\n\n"
                             "Procure a janela na barra de tarefas.", parent=aviso)
         aviso.destroy()
         return

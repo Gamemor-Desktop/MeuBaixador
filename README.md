@@ -1,19 +1,19 @@
-# MeuBaixadorYT
+# MeuBaixador
 
-[![CI](https://github.com/Gamemor-Desktop/MeuBaixadorYT/actions/workflows/ci.yml/badge.svg)](https://github.com/Gamemor-Desktop/MeuBaixadorYT/actions/workflows/ci.yml)
+[![CI](https://github.com/Gamemor-Desktop/MeuBaixador/actions/workflows/ci.yml/badge.svg)](https://github.com/Gamemor-Desktop/MeuBaixador/actions/workflows/ci.yml)
 [![Licença: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg)](LICENSE)
 
-Baixa vídeos (MP4) e músicas (MP3) do YouTube para assistir e ouvir sem internet, com fila de downloads e playlists. Funciona só no Windows.
+Baixa vídeos (MP4) e músicas (MP3) do **YouTube, Instagram, TikTok, X, Facebook, Vimeo, Reddit** e centenas de outros sites, para assistir e ouvir sem internet, com fila de downloads e playlists. Funciona só no Windows.
 
-**[⬇ Baixar o MeuBaixadorYT.exe](https://github.com/Gamemor-Desktop/MeuBaixadorYT/releases/latest)** (não precisa instalar o Python).
+**[⬇ Baixar o MeuBaixador.exe](https://github.com/Gamemor-Desktop/MeuBaixador/releases/latest)** (não precisa instalar o Python).
 
-> **Use com responsabilidade.** Baixe só conteúdo seu, com licença livre (Creative Commons, domínio público) ou para uso pessoal onde a lei do seu país permitir. Os Termos de Serviço do YouTube restringem downloads fora do app oficial, e redistribuir conteúdo de terceiros sem autorização pode violar direitos autorais. Este projeto não tem ligação com o YouTube nem com o Google.
+> **Use com responsabilidade.** Baixe só conteúdo seu, com licença livre (Creative Commons, domínio público) ou para uso pessoal onde a lei do seu país permitir. Os termos de uso do YouTube, do Instagram, do TikTok e de outros sites restringem downloads fora dos apps oficiais, e redistribuir conteúdo de terceiros sem autorização pode violar direitos autorais. Este projeto não tem ligação com nenhum desses sites.
 
 ## Instalação
 
 ### Opção 1: `.exe` (mais fácil)
 
-1. Baixe o `MeuBaixadorYT.exe` na página de [Releases](https://github.com/Gamemor-Desktop/MeuBaixadorYT/releases/latest) e coloque numa pasta sua (ex.: `Documentos\MeuBaixadorYT`).
+1. Baixe o `MeuBaixador.exe` na página de [Releases](https://github.com/Gamemor-Desktop/MeuBaixador/releases/latest) e coloque numa pasta sua (ex.: `Documentos\MeuBaixador`).
 2. Abra. Na primeira vez, ele baixa o **motor** (cerca de 160 MB, uma vez só) para a pasta `motor`, ao lado do `.exe`.
 
 ### Opção 2: pelo Python
@@ -26,7 +26,18 @@ Baixa vídeos (MP4) e músicas (MP3) do YouTube para assistir e ouvir sem intern
 
 1. **Escolha as opções** no painel da direita: **Vídeo** (MP4) ou **Áudio** (MP3), qualidade e extras.
 2. **Cole o link** no campo do topo (`Ctrl+V` e `Enter`), clique em **Colar**, ou **arraste** o link do navegador para a lista.
-3. O download começa sozinho. Os arquivos vão para `Vídeos\MeuBaixadorYT`, e os MP3 ficam na subpasta `Audio`.
+3. O download começa sozinho. Os arquivos vão para `Vídeos\MeuBaixador`, e os MP3 ficam na subpasta `Audio`.
+
+A coluna **SITE** da fila mostra de onde vem cada link. Links de **perfil ou canal inteiro** (`tiktok.com/@fulano`, `instagram.com/fulano`, `youtube.com/@canal`) baixam todos os vídeos numa subpasta, e o app pergunta antes, porque pode ser muita coisa.
+
+### Login (Instagram, X, Facebook, Threads)
+
+Esses sites exigem estar logado para a maioria dos vídeos. Em **Configurações → Login nos sites**, escolha:
+
+- **Login do Firefox:** entre no site pelo **Firefox**, uma vez, e pronto. **Chrome e Edge não servem**: desde 2024 eles protegem o login contra outros programas, e nenhum app consegue lê-lo.
+- **Arquivo cookies.txt:** exporte os cookies do site com uma extensão como "Get cookies.txt LOCALLY" e clique em **Importar cookies.txt…**. O app guarda uma cópia, e você pode apagar o original. Quando o login expirar, é só exportar de novo.
+
+O login só é usado nesses quatro sites. No YouTube e no TikTok ele não é necessário, e no YouTube costuma até atrapalhar.
 
 ### Fila
 
@@ -53,6 +64,7 @@ O botão **⚙ Configurações** abre:
 
 - Começar a baixar ao adicionar um link e abrir a pasta quando a fila terminar.
 - Qualidade do MP3.
+- **Login nos sites:** Firefox, arquivo cookies.txt ou nenhum; e **Apagar login salvo**.
 - **Motor de download:** versão, **Atualizar agora** e atualização automática diária.
 - **Sobre:** versão do app, aviso quando sair uma versão nova, link para reportar problemas e o registro de erros.
 
@@ -60,7 +72,7 @@ O botão **?** mostra de novo a tela de boas-vindas.
 
 ## O motor
 
-O MeuBaixadorYT é a interface. Quem faz o trabalho pesado são três programas de código aberto:
+O MeuBaixador é a interface. Quem faz o trabalho pesado são três programas de código aberto:
 
 | Componente | Para quê | De onde vem |
 |---|---|---|
@@ -79,22 +91,27 @@ O app roda todo no seu computador. Ele não tem conta, não coleta dados e não 
 - Os sites dos vídeos que **você** pede para baixar.
 - O **GitHub**, para baixar e atualizar o motor e para ver se existe versão nova do app (uma vez por dia).
 
-As configurações ficam em `config.json` e os erros em `meubaixadoryt.log`, os dois ao lado do programa (modo portátil). Se a pasta do programa não aceitar gravação, como `C:\Program Files`, eles e o motor vão para `%LOCALAPPDATA%\MeuBaixadorYT`.
+**Seu login nos sites** (o do Firefox ou o `cookies.txt` importado) é usado só pelo motor, só nos sites que exigem login, e nunca sai do seu computador nem aparece no registro de erros. O `cookies.txt` importado fica guardado ao lado do programa até você clicar em **Apagar login salvo**. Ele dá acesso à sua conta, então não o compartilhe.
+
+As configurações ficam em `config.json` e os erros em `meubaixador.log`, os dois ao lado do programa (modo portátil). Se a pasta do programa não aceitar gravação, como `C:\Program Files`, eles e o motor vão para `%LOCALAPPDATA%\MeuBaixador`.
 
 ## Problemas comuns
 
-- **Um download que funcionava parou de funcionar:** o YouTube mudou alguma coisa. Vá em **Configurações → Atualizar agora**.
+- **Um download que funcionava parou de funcionar:** o site mudou alguma coisa. Vá em **Configurações → Atualizar agora**.
 - **"O YouTube pediu verificação anti-robô":** acontece depois de muitos downloads seguidos. Espere um pouco e tente de novo.
-- **"Vídeo com restrição de idade" ou "privado":** o app não faz login, então esses vídeos não baixam.
+- **"Este conteúdo exige login" (Instagram, X, Facebook):** configure o login (veja **Login** acima).
+- **"Seu login expirou":** entre de novo no site pelo Firefox, ou exporte e importe um `cookies.txt` novo.
+- **"Esse post não tem vídeo":** é um post só de fotos.
+- **"Vídeo com restrição de idade" ou "privado" no YouTube:** o app não usa login no YouTube, então esses vídeos não baixam.
 - **O 4K saiu em 1080p:** desmarque **Máx. compatibilidade (H.264)**.
 - **O vídeo não toca na TV ou no celular:** deixe **Máx. compatibilidade (H.264)** marcado.
-- **"O MeuBaixadorYT já está aberto":** só uma janela do app funciona por vez. Procure a janela na barra de tarefas.
+- **"O MeuBaixador já está aberto":** só uma janela do app funciona por vez. Procure a janela na barra de tarefas.
 - **O preparo do motor falhou:** confira a internet e clique em **Tentar de novo**. Se a sua rede bloqueia o GitHub, use a opção do Python.
 - **Antivírus ou SmartScreen avisam sobre o `.exe`:** é comum em programas novos feitos com PyInstaller, e mais ainda nos que baixam arquivos. Confira o arquivo `.sha256` do release ou rode pelo `abrir.bat`, onde você vê todo o código.
 
 ## Para quem quer mexer no código
 
-- `meubaixadoryt.py` é a interface e `boas_vindas.py` a tela de boas-vindas e preparo do motor.
+- `meubaixador.py` é a interface e `boas_vindas.py` a tela de boas-vindas e preparo do motor.
 - `nucleo.py` monta a linha de comando do yt-dlp e lê o progresso. Também funciona sozinho:
   `python nucleo.py URL --audio --pasta D:\Musicas`
 - `motor.py` localiza, baixa e atualiza o yt-dlp, o Deno e o ffmpeg. `tema.py` guarda cores, fontes e o ícone.
@@ -107,4 +124,4 @@ As configurações ficam em `config.json` e os erros em `meubaixadoryt.log`, os 
 
 ## Contribuindo
 
-Veja o [CONTRIBUTING.md](CONTRIBUTING.md). Bugs e sugestões vão em [Issues](https://github.com/Gamemor-Desktop/MeuBaixadorYT/issues).
+Veja o [CONTRIBUTING.md](CONTRIBUTING.md). Bugs e sugestões vão em [Issues](https://github.com/Gamemor-Desktop/MeuBaixador/issues).

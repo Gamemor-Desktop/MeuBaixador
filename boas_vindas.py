@@ -10,7 +10,8 @@ from tema import (ACENTO, ACENTO_ESCURO, BORDA, ERRO, aplicar_icone, FUNDO, PAIN
                   TEXTO_SUAVE, fonte)
 
 PASSOS = [
-    ("Copie o link", "No navegador, copie o endereço do vídeo ou da playlist."),
+    ("Copie o link", "Do YouTube, Instagram, TikTok, X e outros: no navegador ou no app, "
+                    "use Copiar link."),
     ("Escolha o formato", "No painel da direita: vídeo em MP4 ou só o áudio em MP3."),
     ("Cole e pronto", "Ctrl+V no campo do topo e Enter. O download começa sozinho."),
 ]
@@ -27,7 +28,7 @@ class BoasVindas:
         self._trava = threading.Lock()
 
         j = self.janela = ctk.CTkToplevel(raiz, fg_color=FUNDO)
-        j.title("Bem-vindo ao MeuBaixadorYT")
+        j.title("Bem-vindo ao MeuBaixador")
         aplicar_icone(j)
         j.geometry("520x600" if preparar else "520x500")
         j.resizable(False, False)
@@ -37,9 +38,9 @@ class BoasVindas:
 
         cartao = ctk.CTkFrame(j, fg_color=PAINEL, corner_radius=12)
         cartao.pack(fill="both", expand=True, padx=16, pady=16)
-        ctk.CTkLabel(cartao, text="Bem-vindo ao MeuBaixadorYT", font=fonte(20, "bold"),
+        ctk.CTkLabel(cartao, text="Bem-vindo ao MeuBaixador", font=fonte(20, "bold"),
                      anchor="w").pack(fill="x", padx=24, pady=(24, 2))
-        ctk.CTkLabel(cartao, text="Baixe vídeos e músicas para assistir e ouvir sem internet.",
+        ctk.CTkLabel(cartao, text="Baixe vídeos e músicas de vários sites para ver sem internet.",
                      text_color=TEXTO_SUAVE, font=fonte(13), anchor="w"
                      ).pack(fill="x", padx=24, pady=(0, 16))
 

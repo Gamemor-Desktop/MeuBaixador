@@ -1,4 +1,4 @@
-"""Cores, fontes e ícone do MeuBaixadorYT (mesmo tema do Meu Soundpad)."""
+"""Cores, fontes e ícone do MeuBaixador (mesmo tema do Meu Soundpad)."""
 
 import sys
 from pathlib import Path
