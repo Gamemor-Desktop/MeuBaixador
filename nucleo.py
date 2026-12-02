@@ -50,6 +50,29 @@ SITES_COM_LOGIN = {"Instagram", "Facebook", "Threads", "X"}
 LOGINS = ("nenhum", "firefox", "arquivo")
 
 
+# Sites "espelho" que o Discord/Telegram mostram no lugar do original. O yt-dlp não os
+# reconhece, então o link é trocado pelo original antes de ir para a fila.
+ESPELHOS = {
+    "fxtwitter.com": "x.com", "vxtwitter.com": "x.com", "fixupx.com": "x.com",
+    "fixvx.com": "x.com", "twittpr.com": "x.com", "nitter.net": "x.com",
+    "xcancel.com": "x.com", "ddinstagram.com": "www.instagram.com",
+    "kkinstagram.com": "www.instagram.com", "instagramez.com": "www.instagram.com",
+    "vxtiktok.com": "www.tiktok.com", "tnktok.com": "www.tiktok.com",
+    "tfxktok.com": "www.tiktok.com", "rxddit.com": "www.reddit.com",
+    "vxreddit.com": "www.reddit.com",
+}
+
+
+def normalizar_link(url: str) -> str:
+    """Troca links de espelho (fxtwitter, ddinstagram…) pelo endereço original."""
+    partes = urllib.parse.urlsplit(url)
+    host = (partes.hostname or "").lower()
+    for espelho, original in ESPELHOS.items():
+        if host == espelho or host.endswith("." + espelho):
+            return urllib.parse.urlunsplit(("https", original) + tuple(partes[2:]))
+    return url
+
+
 def parecer_link(texto: str) -> bool:
     t = texto.strip().lower()
     return t.startswith(("http://", "https://") + _SEM_HTTPS)
@@ -75,7 +98,7 @@ def separar_links(texto: str) -> list[str]:
     for parte in (texto or "").split():
         parte = parte.strip("<>\"'{}()[],;")
         if parecer_link(parte):
-            link = parte if "://" in parte else "https://" + parte
+            link = normalizar_link(parte if "://" in parte else "https://" + parte)
             if link not in links:
                 links.append(link)
     return links
@@ -107,7 +130,8 @@ def tipo_de_link(url: str) -> str:
         return "perfil"
     if site == "TikTok" and len(partes) == 1 and partes[0].startswith("@"):
         return "perfil"
-    if site == "Instagram" and len(partes) == 1 and partes[0] not in _INSTAGRAM_NAO_PERFIL:
+    if site == "Instagram" and partes and partes[0] not in _INSTAGRAM_NAO_PERFIL and (
+            len(partes) == 1 or partes[1] in ("reels", "tagged", "guides", "channel")):
         return "perfil"
     return "video"
 
@@ -182,14 +206,35 @@ def pasta_valida(texto) -> Path:
     return p
 
 
+BYTES_ID = 24        # cabe o id do YouTube (11), TikTok/X (19), Instagram, Facebook…
+FOLGA_NOME = 30      # " [", "]", ".f251.webm.part", "/001 - " da playlist
+LIMITE_CAMINHO = 255  # o Windows não abre caminhos com mais de 260 caracteres
+
+
+def cortar_bytes(texto: str, n: int) -> str:
+    """Corta em n bytes de UTF-8 sem partir um caractere (igual ao ".nB" do yt-dlp)."""
+    return texto.encode("utf-8")[:n].decode("utf-8", "ignore")
+
+
+def _limites(pasta: Path, playlist: bool) -> tuple[int, int]:
+    """(bytes do título, bytes do nome da playlist) para o caminho caber no Windows."""
+    resto = LIMITE_CAMINHO - (len(str(pasta)) + 1) - FOLGA_NOME - BYTES_ID
+    if not playlist:
+        return max(20, min(100, resto)), 0
+    nome_playlist = max(20, min(60, resto * 2 // 5))
+    return max(20, min(100, resto - nome_playlist)), nome_playlist
+
+
 def montar_argumentos(url: str, op: Opcoes, m: motor.Motor) -> list[str]:
-    # .100B corta o título em 100 bytes: no TikTok/Instagram o "título" é a legenda
-    # inteira do post, e o nome passaria do limite do Windows.
+    # Título e id cortados em bytes: no TikTok/Instagram o "título" é a legenda inteira do
+    # post, e em links diretos o id é o próprio nome do arquivo. Os limites encolhem com
+    # pastas fundas, para o caminho inteiro caber no limite do Windows.
+    t, pl = _limites(op.pasta_final, op.playlist)
+    nome = f"%(title).{t}B [%(id).{BYTES_ID}B].%(ext)s"
     if op.playlist:
-        modelo = ("%(playlist_title|Playlist).80B/%(playlist_index|0)03d - "
-                  "%(title).100B [%(id)s].%(ext)s")
+        modelo = f"%(playlist_title|Playlist).{pl}B/%(playlist_index|0)03d - {nome}"
     else:
-        modelo = "%(title).100B [%(id)s].%(ext)s"
+        modelo = nome
     a = [*m.comando, "--ignore-config", "--color", "never", "--newline", "--progress",
          "--no-simulate", "--progress-delta", "0.3",
          "--progress-template",
@@ -260,6 +305,14 @@ _ERROS_CONHECIDOS = [
                    "Configurações."),
     ("There is no video in this post", "Esse post não tem vídeo (só fotos)."),
     ("IP address is blocked", "O site bloqueou seu IP temporariamente. Tente mais tarde."),
+    ("does not look like a Netscape", "O arquivo cookies.txt salvo não é válido. Exporte e "
+                                      "importe de novo em Configurações."),
+    ("File name too long", "O caminho do arquivo ficou longo demais. Escolha uma pasta mais "
+                           "curta em “Salvar em”."),
+    ("Errno 36", "O caminho do arquivo ficou longo demais. Escolha uma pasta mais curta em "
+                 "“Salvar em”."),
+    ("WinError 206", "O caminho do arquivo ficou longo demais. Escolha uma pasta mais curta "
+                     "em “Salvar em”."),
     ("Private video", "Vídeo privado."),
     ("Sign in to confirm your age", "Vídeo com restrição de idade (o YouTube exige login)."),
     ("Sign in to confirm you", "O YouTube pediu verificação anti-robô. Espere um pouco e "
@@ -402,7 +455,8 @@ def limpar_parciais(pasta: Path, ids) -> list[Path]:
     for sub in (p for p in pasta.iterdir() if p.is_dir()):
         candidatos += [p for p in sub.iterdir() if p.is_file()]
     for arq in candidatos:
-        if any(f"[{i}]" in arq.name for i in ids) and _PARCIAL.search(arq.name):
+        if (any(f"[{cortar_bytes(i, BYTES_ID)}]" in arq.name for i in ids)
+                and _PARCIAL.search(arq.name)):
             try:
                 arq.unlink()
                 apagados.append(arq)

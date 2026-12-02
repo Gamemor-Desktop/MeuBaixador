@@ -123,7 +123,7 @@ def test_titulo_longo_e_cortado_no_nome_do_arquivo(tmp_path):
     # Legendas do TikTok/Instagram viram o "título" e passavam do limite do Windows.
     a = nucleo.montar_argumentos("https://www.tiktok.com/@a/video/1", nucleo.Opcoes(tmp_path), M)
     modelo = a[a.index("-o") + 1]
-    assert "%(title).100B" in modelo and "[%(id)s]" in modelo
+    assert "%(title).100B" in modelo and f"[%(id).{nucleo.BYTES_ID}B]" in modelo
 
 
 # ----- erros dos outros sites -------------------------------------------------------------

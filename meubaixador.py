@@ -465,7 +465,7 @@ class App:
         if not links:
             return 0
         avisos, adicionados = [], 0
-        for url in links:
+        for url in map(nucleo.normalizar_link, links):
             if nucleo.tipo_de_link(url) == "perfil" and not self.var_playlist.get() and not \
                     messagebox.askyesno(
                         "MeuBaixador", f"Este link é de um perfil ou canal inteiro:\n\n{url}\n\n"
@@ -792,13 +792,20 @@ class App:
         quadro = secao("Login nos sites")
         texto(quadro, "Instagram, X, Facebook e Threads exigem login para a maioria dos vídeos. "
               "O app usa o seu login só nesses sites, e ele nunca sai deste computador.")
+        # O botão mostra o nome amigável; var_login guarda a chave. Os dois andam juntos
+        # também quando Importar/Apagar muda o login (antes o botão ficava desatualizado).
+        var_nome_login = tk.StringVar(value=NOMES_LOGIN[self.var_login.get()])
         ctk.CTkSegmentedButton(
             quadro, values=list(NOMES_LOGIN.values()), height=32, font=fonte(12),
             fg_color=BORDA, unselected_color=BORDA, unselected_hover_color=BORDA_CLARA,
             selected_color=ACENTO, selected_hover_color=ACENTO_ESCURO,
-            variable=tk.StringVar(value=NOMES_LOGIN[self.var_login.get()]),
+            variable=var_nome_login,
             command=lambda nome: self._escolher_login(nome, lbl_login)
         ).pack(fill="x", padx=16, pady=(10, 0))
+        rastro = self.var_login.trace_add(
+            "write", lambda *a: var_nome_login.set(NOMES_LOGIN[self.var_login.get()]))
+        janela.bind("<Destroy>", lambda e: e.widget is janela
+                    and self.var_login.trace_remove("write", rastro), add="+")
         lbl_login = ctk.CTkLabel(quadro, text="", font=fonte(12), anchor="w", justify="left",
                                  wraplength=440)
         lbl_login.pack(fill="x", padx=16, pady=(8, 0))
