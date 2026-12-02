@@ -1,0 +1,21 @@
+__pycache__/
+*.pyc
+.venv/
+
+# Pessoal / gerado em uso
+config.json
+motor/
+
+# Logs e empacotamento
+*.log
+build/
+dist/
+*.spec
+.pytest_cache/
+
+# Vídeos nunca entram no repositório
+*.mp4
+*.mp3
+*.webm
+*.m4a
+*.part

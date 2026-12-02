@@ -1,0 +1,4 @@
+# Motor para quem roda pelo Python (abrir.bat). O .exe baixa os binários oficiais.
+yt-dlp[default]
+deno
+imageio-ffmpeg

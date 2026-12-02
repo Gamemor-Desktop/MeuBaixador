@@ -1,0 +1,51 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Conferir se a tag bate com nucleo.VERSAO
+        shell: pwsh
+        run: |
+          $versao = python -c "import nucleo; print(nucleo.VERSAO)"
+          if ("v$versao" -ne "${{ github.ref_name }}") {
+            Write-Error "A tag ${{ github.ref_name }} não bate com VERSAO = $versao em nucleo.py"
+            exit 1
+          }
+
+      - run: python -m pip install -r requirements-dev.txt pyinstaller
+      - run: python -m pytest -q
+
+      # O motor (yt-dlp, Deno, ffmpeg) NÃO vai dentro do .exe: o app baixa os binários
+      # oficiais na primeira execução, e assim o yt-dlp pode se atualizar sozinho.
+      - run: >
+          python -m PyInstaller --noconfirm --onefile --noconsole --name MeuBaixadorYT
+          --icon assets/icone.ico --add-data "assets;assets"
+          --collect-all tkinterdnd2 --collect-all customtkinter
+          --exclude-module yt_dlp --exclude-module imageio_ffmpeg --exclude-module deno
+          meubaixadoryt.py
+
+      - name: Gerar SHA-256
+        shell: pwsh
+        run: |
+          $h = (Get-FileHash dist/MeuBaixadorYT.exe -Algorithm SHA256).Hash.ToLower()
+          "$h  MeuBaixadorYT.exe" | Out-File -Encoding ascii dist/MeuBaixadorYT.exe.sha256
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/MeuBaixadorYT.exe
+            dist/MeuBaixadorYT.exe.sha256
+          generate_release_notes: true
